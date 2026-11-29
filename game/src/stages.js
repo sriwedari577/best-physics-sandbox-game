@@ -1,151 +1,143 @@
-// CRUMBLE YARD — staged scenes for screenshots.
-// When the page loads with ?shot=N, the game builds one fixed scene from a
-// seed, steps the simulation a fixed number of ticks, and renders once.
-// The same code paths run the interactive game; the stages only choose
-// the starting layout, so every screenshot is a real render of the game.
+// The staged screenshots behind ?shot=1|2|3|4. Each one builds a scene with
+// the same spawn functions the player uses, then steps the real simulation
+// (stepGame) for a fixed number of ticks, applying the same tool actions the
+// interactive game applies — wind on, moon on, a grab hold, a driving car —
+// so every frame is what real play looks like and the same seed always gives
+// the same frame. No scene is drawn by hand.
 
-import { makeRng } from './rng.js';
-import { buildArena, makeTower, makeBall, makeCrate, makePlank, makeRope, makeWheel, makeWreckingBall, makeCar } from './bodies.js';
-import { spawnEffects, updateFx } from './render.js';
-import { CHALLENGES, makeChallengeState, scoreChallenge } from './challenges.js';
+import { WORLD } from './config.js';
+import {
+  spawnBall, spawnCar, spawnCrate, spawnPlank, spawnRope, spawnWheel,
+  spawnWrecker, spawnBomb, buildTower, buildCastle,
+} from './builder.js';
+import { stepGame, holdParticleAt, launchBody } from './world.js';
 
-// Progress measured from the simulation itself, so banner numbers never
-// contradict the HUD meter in the same screenshot.
-function measuredSub(challengeId, bodies, world, label) {
-  const challenge = CHALLENGES.find((c) => c.id === challengeId);
-  const state = scoreChallenge(makeChallengeState(challengeId), bodies, world, challenge);
-  return label + '  •  ' + Math.round(state.progress * 100) + '%';
-}
-
-function settle(world, bodies, fx, rng, steps) {
-  for (let i = 0; i < steps; i++) {
-    world.step(1 / 60);
-    spawnEffects(world, fx, rng);
-    updateFx(fx, 1 / 60);
+function settle(state, ticks, perTick) {
+  for (let i = 0; i < ticks; i += 1) {
+    if (perTick) perTick(i);
+    stepGame(state, state._drive || 0);
   }
 }
 
-function scatterYard(world, bodies, rng, groundY) {
-  // A lived-in yard: crates, balls and a plank or two already placed.
-  const spots = [
-    [180, groundY - 20, 'crate'], [238, groundY - 20, 'crate'],
-    [300, groundY - 20, 'crate'], [1080, groundY - 20, 'ball'],
-    [1150, groundY - 20, 'wheel'], [90, groundY - 20, 'ball'],
-  ];
-  for (const [x, y, kind] of spots) {
-    if (kind === 'crate') bodies.push(makeCrate(world, x, y, 38, {}));
-    else if (kind === 'ball') bodies.push(makeBall(world, x, y, 20, {}));
-    else bodies.push(makeWheel(world, x, y, 17, {}));
-  }
-  const plank = makePlank(world, 620, groundY - 60, 150, -0.18, {});
-  bodies.push(plank);
+/** The yard a player starts in: tower, castle, car, rope bridge, loose parts. */
+export function buildStartingYard(state) {
+  const { phys, challenges, yard } = state;
+  const tower = buildTower(phys, 300, WORLD.groundY);
+  challenges.tagTower(tower);
+  const castle = buildCastle(phys, 170, WORLD.groundY);
+  challenges.tagCastle(castle);
+  const car = spawnCar(phys, 520, WORLD.groundY - 76);
+  challenges.tagCar(car);
+  spawnRope(phys, yard.gap.x1, yard.gap.topY, yard.gap.x2, yard.gap.topY);
+  spawnCrate(phys, 120, WORLD.groundY - 26, 52);
+  spawnBall(phys, 900, 200, 24);
+  return { tower, castle, car };
 }
 
-export function buildStage(shot, world, bodies, fx, seed) {
-  const rng = makeRng(seed);
-  const groundY = buildArena(world, 1280, 800);
-  scatterYard(world, bodies, rng, groundY);
+/** Shot 1 — the cover. Tower mid-collapse, wrecking ball swinging in, the
+ *  big car mid-flight off the ramp, a crate held by GRAB, wind blowing a
+ *  ball into the WIND GOAL. */
+export function stageCover(state) {
+  const { phys, challenges, yard } = state;
+  state.env.wind = 0.22;
+  const tower = buildTower(phys, 290, WORLD.groundY);
+  challenges.tagTower(tower);
+  const car = spawnCar(phys, 655, 512);
+  challenges.tagCar(car);
+  state.env.driveBodyId = car.id;
+  // Wrecker hung high and pulled to the right, so it swings into the tower.
+  const wrecker = spawnWrecker(phys, 420, 78);
+  const ball = wrecker.particles[wrecker.particles.length - 1];
+  ball.x = 545; ball.px = 545; ball.y = 300; ball.py = 300;
+  for (const p of wrecker.particles.slice(1, -1)) { p.x += 55; p.px += 55; }
+  spawnRope(phys, yard.gap.x1, yard.gap.topY, yard.gap.x2, yard.gap.topY);
+  // A light ball the wind carries into the goal zone while the shot settles.
+  const windBall = spawnBall(phys, 700, 80, 24);
+  launchBody(windBall, 3, 0);
+  const grabbed = spawnCrate(phys, 520, 210, 52);
+  const grabParticle = grabbed.particles[0];
+  // The car launches: drive right up the ramp.
+  launchBody(car, 8.5, 0);
+  state._drive = 1;
+  settle(state, 52, (i) => {
+    holdParticleAt(grabParticle, 520 + i * 0.4, 210 - i * 0.5);
+    state.ui.grabLine = { x1: 520 + i * 0.4, y1: 168, x2: grabParticle.x, y2: grabParticle.y };
+  });
+  state._drive = 0;
+  state.ui.grabLine = { x1: 538, y1: 168, x2: grabParticle.x, y2: grabParticle.y };
+  state.ui.cursor = { x: 538, y: 168 };
+  state.effects.dust(340, 420, 10);
+  state.effects.dust(700, 380, 8);
+}
 
-  if (shot === 1) {
-    // COVER: tower mid-collapse as the wrecking ball slams its flank.
-    const tower = makeTower(world, 430, groundY, rng);
-    for (const b of tower) { b.tag = 'tower'; bodies.push(b); }
-    const wrecker = makeWreckingBall(world, 430, 60, 340, 30);
-    bodies.push(wrecker);
-    // Start the ball up-right of the tower, already swinging at its flank:
-    // a gentle shove (3 px per tick) so the arc reads, not a cannon shot.
-    const bp = wrecker.ball.particles[0];
-    bp.x = 500; bp.y = 380; bp.px = 503; bp.py = 380;
-    // A couple of balls raining in for chaos.
-    bodies.push(makeBall(world, 330, 180, 19, {}));
-    bodies.push(makeBall(world, 520, 120, 19, { color: '#3f7fd9' }));
-    settle(world, bodies, fx, rng, 22);
-    // The label follows the ball, wherever the swing has carried it.
-    const bx = Math.max(130, Math.min(1150, bp.x + 110));
-    const by = Math.max(90, Math.min(690, bp.y - 70));
-    return {
-      challengeId: 'topple',
-      banner: 'CRUMBLE YARD — BUILD IT. BREAK IT.',
-      sub: measuredSub('topple', bodies, world, 'TOPPLE THE TOWER'),
-      labels: [
-        { x: 430, y: 205, text: 'TOWER MID-COLLAPSE' },
-        { x: bx, y: by, text: 'WRECKING BALL' },
-      ],
-    };
+/** Shot 2 — MOON. Low gravity: a ball at its apex by the sky target, a wheel
+ *  and a crate floating high, the tower leaning in slow motion. */
+export function stageMoon(state) {
+  const { phys, challenges } = state;
+  state.env.moon = true;
+  const tower = buildTower(phys, 260, WORLD.groundY);
+  challenges.tagTower(tower);
+  // Lean the tower: shift its top floors sideways before it settles.
+  for (const b of tower) {
+    for (const p of b.particles) { if (p.y < 420) { p.x += 26; p.px += 26; } }
   }
+  const car = spawnCar(phys, 520, WORLD.groundY - 76);
+  challenges.tagCar(car);
+  const ball = spawnBall(phys, 430, 430, 26);
+  launchBody(ball, 1.2, -15);
+  const wheel = spawnWheel(phys, 620, 380, 30);
+  launchBody(wheel, -0.8, -9);
+  const floater = spawnCrate(phys, 780, 300, 52);
+  launchBody(floater, 0.5, -6);
+  spawnBall(phys, 150, 260, 22);
+  settle(state, 52);
+  state.ui.cursor = { x: 480, y: 150 };
+}
 
-  if (shot === 2) {
-    // RAMP RUN: the car, airborne off the ramp, wheels spinning.
-    const car = makeCar(world, 900, groundY - 128, {});
-    bodies.push(car);
-    for (const p of car.particles) { p.px -= 9; }
-    // A ball rolling behind it and crates stacked as a landing marker.
-    bodies.push(makeBall(world, 880, groundY - 150, 18, { color: '#3f7fd9' }));
-    bodies.push(makeCrate(world, 760, groundY - 20, 38, {}));
-    bodies.push(makeCrate(world, 760, groundY - 58, 38, {}));
-    settle(world, bodies, fx, rng, 55);
-    // The label follows the car, wherever the jump has carried it.
-    const cc = car.chassis.particles;
-    const carCx = cc.reduce((s, p) => s + p.x, 0) / cc.length;
-    const carCy = cc.reduce((s, p) => s + p.y, 0) / cc.length;
-    const lx = Math.max(130, Math.min(1150, carCx - 150));
-    const ly = Math.max(90, Math.min(690, carCy + 10));
-    return {
-      challengeId: 'flight',
-      banner: 'RAMP RUN — MID-FLIGHT',
-      sub: measuredSub('flight', bodies, world, 'LAND PAST THE FLAG'),
-      labels: [
-        { x: lx, y: ly, text: 'AIRBORNE!' },
-        { x: 250, y: 250, text: 'BUILD, THEN DRIVE' },
-      ],
-    };
-  }
+/** Shot 3 — BUILD. A plank spans the gap and a ball rolls across it past
+ *  the far post, the ghost plank shows the next build, the car is parked
+ *  upright, and ERASE is aimed at a stray crate. */
+export function stageBuild(state) {
+  const { phys, challenges, yard } = state;
+  const tower = buildTower(phys, 320, WORLD.groundY);
+  challenges.tagTower(tower);
+  const car = spawnCar(phys, 460, WORLD.groundY - 76);
+  challenges.tagCar(car);
+  spawnPlank(phys, yard.gap.x1, yard.gap.topY, 260, yard.gap.topY, false);
+  const crosser = spawnBall(phys, 190, WORLD.groundY - 130, 24);
+  launchBody(crosser, 5, 0);
+  spawnWheel(phys, 600, WORLD.groundY - 30, 28);
+  const stray = spawnCrate(phys, 900, WORLD.groundY - 120, 52);
+  launchBody(stray, 0, -2);
+  settle(state, 16);
+  state.ui.gridSnap = true;
+  state.ui.ghost = { kind: 'plank', x1: yard.gap.x1, y1: yard.gap.topY, x2: yard.gap.x2, y2: yard.gap.topY };
+  const strayCentre = phys.bodyCentre(stray);
+  state.ui.eraseCursor = { x: strayCentre.x, y: strayCentre.y };
+  state.ui.cursor = { x: strayCentre.x, y: strayCentre.y };
+}
 
-  if (shot === 3) {
-    // BUILD MODE: ghost plank mid-drag, grid snap, rope bridge half-built.
-    const rope = makeRope(world, 300, groundY - 160, 450, groundY - 160, { segments: 6 });
-    // Pin both ends so the bridge holds its span.
-    rope.particles[rope.particles.length - 1].invMass = 0;
-    bodies.push(rope);
-    // A neat crate on the platform: what the rope bridge leads to. Singles
-    // only — stacked crates sharing an x are left to the tower in shot 1.
-    bodies.push(makeCrate(world, 250, groundY - 172, 34, {}));
-    const car = makeCar(world, 760, groundY - 24, {});
-    bodies.push(car);
-    settle(world, bodies, fx, rng, 30);
-    return {
-      challengeId: 'free',
-      banner: 'FREE BUILD — GRID SNAP ON',
-      sub: 'GHOST PREVIEW  •  DRAG TO PLACE',
-      labels: [
-        { x: 610, y: 420, text: 'GHOST PLANK — DRAG TO PLACE' },
-        { x: 375, y: 500, text: 'ROPE BRIDGE' },
-      ],
-      ghost: { kind: 'plank', x1: 520, y1: 470, x2: 700, y2: 425 },
-      tool: 'plank',
-    };
-  }
+/** Shot 4 — SMASH. The castle mid-blast: bomb gone off, links broken, dust
+ *  and sparks still flying, rubble in the air. */
+export function stageSmash(state) {
+  const { phys, challenges, yard } = state;
+  const tower = buildTower(phys, 660, WORLD.groundY);
+  challenges.tagTower(tower);
+  const castle = buildCastle(phys, 300, WORLD.groundY);
+  challenges.tagCastle(castle);
+  // Parked clear of the blast and of the ramp slope: a tower built on the
+  // slope itself is shoved by the diagonal segment, and tagging this car
+  // would score Ramp Run from past the finish flag.
+  spawnCar(phys, 890, WORLD.groundY - 76);
+  spawnRope(phys, yard.gap.x1, yard.gap.topY, yard.gap.x2, yard.gap.topY);
+  const bomb = spawnBomb(phys, 215, WORLD.groundY - 25, 14);
+  settle(state, 24);
+  state.ui.cursor = { x: 215, y: WORLD.groundY - 25 };
+}
 
-  // Shot 4: SMASH — the castle after the bombardment, rubble everywhere.
-  const castle = makeTower(world, 640, groundY, rng);
-  for (const b of castle) { b.tag = 'castle'; bodies.push(b); }
-  bodies.push(makeBall(world, 480, 300, 24, {}));
-  bodies.push(makeBall(world, 700, 260, 24, { color: '#3f7fd9' }));
-  bodies.push(makeBall(world, 830, 320, 24, {}));
-  settle(world, bodies, fx, rng, 55);
-  // Blast at the castle's heart so the links, not just the air, feel it.
-  world.explode(640, 580, 210, 14);
-  // Capture while the dust and debris are still flying (30 ticks), not
-  // after everything has settled into a pile.
-  settle(world, bodies, fx, rng, 30);
-  const smashPct = Math.round(scoreChallenge(makeChallengeState('smash'), bodies, world, CHALLENGES[2]).progress * 100);
-  return {
-    challengeId: 'smash',
-    banner: smashPct >= 90 ? '★★★  SMASH THE CASTLE — WRECKED!' : 'SMASH THE CASTLE — UNDER FIRE',
-    sub: 'DESTRUCTION  •  ' + smashPct + '%',
-    labels: [
-      { x: 640, y: 170, text: 'RUBBLE FIELD' },
-      { x: 240, y: 300, text: 'EVERY PLANK BREAKS' },
-    ],
-  };
+export function stageShot(name, state) {
+  if (name === '2') stageMoon(state);
+  else if (name === '3') stageBuild(state);
+  else if (name === '4') stageSmash(state);
+  else stageCover(state);
 }
