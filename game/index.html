@@ -1,35 +1,18 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Crumble Yard — Physics Sandbox</title>
-<link rel="stylesheet" href="styles.css">
+<title>Wreckworks Yard — Physics Sandbox</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #141b28; }
+  #game { position: fixed; inset: 0; width: 1280px; height: 800px; display: block; touch-action: none; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
 </head>
 <body>
-<div id="app">
-  <header id="titlebar">
-    <div class="logo">CRUMBLE&nbsp;YARD</div>
-    <div class="tagline">Build it. Break it. Beat the challenge.</div>
-    <label class="challenge-label">Challenge
-      <select id="challenge"></select>
-    </label>
-    <div class="score">
-      <span id="stars">☆☆☆</span>
-      <div class="meter"><div id="progress"></div></div>
-      <span id="pct">0%</span>
-    </div>
-  </header>
-  <nav id="toolbar" aria-label="Build tools"></nav>
-  <main id="stage">
-    <canvas id="game" width="1280" height="800"></canvas>
-    <div id="banner"></div>
-  </main>
-  <footer id="hintbar">
-    <span id="hint">Click to drop a bouncy ball</span>
-    <span class="keys">Keys 1–0: tools · Space: pause · G: gravity · C: clear · R: reset</span>
-  </footer>
-</div>
+<canvas id="game" width="1280" height="800" aria-label="Wreckworks Yard: a physics sandbox. Build towers, drive the rally car, smash the castle, and beat six challenges."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
